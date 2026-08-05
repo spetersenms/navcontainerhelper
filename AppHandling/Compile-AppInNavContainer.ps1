@@ -346,6 +346,27 @@ try {
     $existingApps = @()
     if (!$updateSymbols) {
         $existingApps = Invoke-ScriptInBcContainer -containerName $containerName -ScriptBlock { Param($appSymbolsFolder)
+            function ConvertFrom-AltoolManifestJson {
+                Param($manifestOutput)
+                # altool GetPackageManifest does not escape double quotes inside free-text values
+                # such as "description", producing invalid JSON (microsoft/AL-Go#2225). Parse valid
+                # manifests as-is; only on failure re-escape stray quotes per single-line value.
+                $manifestText = (@($manifestOutput) -join "`n")
+                try {
+                    $manifestText | ConvertFrom-Json
+                }
+                catch {
+                    $fixedText = (@($manifestText -split "`r?`n") | ForEach-Object {
+                        if ($_ -match '^(\s*"[^"]+"\s*:\s*)"(.*)"(\s*,?)\s*$') {
+                            "$($matches[1])`"$($matches[2] -replace '(?<!\\)"','\"')`"$($matches[3])"
+                        }
+                        else {
+                            $_
+                        }
+                    }) -join "`n"
+                    $fixedText | ConvertFrom-Json
+                }
+            }
             Get-ChildItem -Path (Join-Path $appSymbolsFolder '*.app') | ForEach-Object {
                 $alcPath = 'C:\build\vsix\extension\bin'
                 $alToolExe = Join-Path $alcPath 'win32\altool.exe'
@@ -354,7 +375,7 @@ try {
                 }
                 $alToolExists = Test-Path -Path $alToolExe -PathType Leaf
                 if ($alToolExists) {
-                    $manifest = & "$alToolExe" GetPackageManifest "$($_.FullName)" | ConvertFrom-Json
+                    $manifest = ConvertFrom-AltoolManifestJson (& "$alToolExe" GetPackageManifest "$($_.FullName)")
                     $dependencies = @()
                     $propagateDependencies = $false
                     if ($manifest.PSObject.Properties.Name -eq 'dependencies') {
@@ -519,6 +540,27 @@ try {
                 }
                 if (Test-Path -Path $symbolsFile) {
                     $addDependencies = Invoke-ScriptInBcContainer -containerName $containerName -ScriptBlock { Param($symbolsFile, $platformversion)
+                        function ConvertFrom-AltoolManifestJson {
+                            Param($manifestOutput)
+                            # altool GetPackageManifest does not escape double quotes inside free-text values
+                            # such as "description", producing invalid JSON (microsoft/AL-Go#2225). Parse valid
+                            # manifests as-is; only on failure re-escape stray quotes per single-line value.
+                            $manifestText = (@($manifestOutput) -join "`n")
+                            try {
+                                $manifestText | ConvertFrom-Json
+                            }
+                            catch {
+                                $fixedText = (@($manifestText -split "`r?`n") | ForEach-Object {
+                                    if ($_ -match '^(\s*"[^"]+"\s*:\s*)"(.*)"(\s*,?)\s*$') {
+                                        "$($matches[1])`"$($matches[2] -replace '(?<!\\)"','\"')`"$($matches[3])"
+                                    }
+                                    else {
+                                        $_
+                                    }
+                                }) -join "`n"
+                                $fixedText | ConvertFrom-Json
+                            }
+                        }
                         # Wait for file to be accessible in container
                         While (-not (Test-Path $symbolsFile)) { Start-Sleep -Milliseconds 100 }
 
@@ -535,7 +577,7 @@ try {
                                 }
                                 $alToolExists = Test-Path -Path $alToolExe -PathType Leaf
                                 if ($alToolExists) {
-                                    $manifest = & "$alToolExe" GetPackageManifest "$symbolsFile" | ConvertFrom-Json
+                                    $manifest = ConvertFrom-AltoolManifestJson (& "$alToolExe" GetPackageManifest "$symbolsFile")
                                     if ($manifest.PSObject.Properties.Name -eq 'application' -and $manifest.application) {
                                         @{ "publisher" = "Microsoft"; "name" = "Application"; "appId" = 'c1335042-3002-4257-bf8a-75c898ccb1b8'; "version" = $manifest.Application }
                                     }

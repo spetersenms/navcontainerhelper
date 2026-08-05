@@ -1102,6 +1102,35 @@ function LoadDLL {
     [System.Reflection.Assembly]::Load($bytes) | Out-Null
 }
 
+function ConvertFrom-AltoolManifestJson {
+    Param(
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        $manifestOutput
+    )
+    # altool GetPackageManifest emits pretty-printed JSON (one property per line), but it does
+    # not escape double quotes inside free-text values such as "description" or "brief". A
+    # dependency whose description contains a quotation mark therefore produces invalid JSON
+    # that breaks ConvertFrom-Json (microsoft/AL-Go#2225).
+    # Valid manifests are parsed as-is; only when parsing fails do we re-escape stray double
+    # quotes within each single-line string value and try again.
+    $manifestText = (@($manifestOutput) -join "`n")
+    try {
+        $manifestText | ConvertFrom-Json
+    }
+    catch {
+        $fixedText = (@($manifestText -split "`r?`n") | ForEach-Object {
+            if ($_ -match '^(\s*"[^"]+"\s*:\s*)"(.*)"(\s*,?)\s*$') {
+                "$($matches[1])`"$($matches[2] -replace '(?<!\\)"','\"')`"$($matches[3])"
+            }
+            else {
+                $_
+            }
+        }) -join "`n"
+        $fixedText | ConvertFrom-Json
+    }
+}
+
 function GetAppInfo {
     Param(
         [string[]] $appFiles,
@@ -1185,7 +1214,7 @@ function GetAppInfo {
                     if ($alToolDll) {
                         $arguments = @($alToolDll) + $arguments
                     }
-                    $manifest = CmdDo -Command $command -arguments $arguments -returnValue -silent | ConvertFrom-Json
+                    $manifest = ConvertFrom-AltoolManifestJson (CmdDo -Command $command -arguments $arguments -returnValue -silent)
                     $appInfo = @{
                         "appId"                 = $manifest.id
                         "publisher"             = $manifest.publisher
